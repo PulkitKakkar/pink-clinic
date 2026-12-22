@@ -11,8 +11,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Trigger booking reminders
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          BOOKING_REMINDER_URL: ${{ secrets.BOOKING_REMINDER_URL }}
         run: |
-          curl --fail --show-error --silent \
-            --request GET \
-            --header "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-            "${{ secrets.BOOKING_REMINDER_URL }}"
+          response=$(mktemp)
+          trap 'rm -f "$response"' EXIT
+          status=$(curl --show-error --silent \
+            --output "$response" --write-out '%{http_code}' \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            "$BOOKING_REMINDER_URL")
+          if [[ "$status" != 200 ]]; then
+            echo "::error::Booking reminder endpoint returned HTTP $status (expected 200)."
+            exit 1
+          fi
+          jq -er '
+            select((.processed | type) == "number" and (.results | type) == "array") |
+            "Processed \(.processed) reminders, sent \([.results[] | select(.sent == true)] | length)."
+          ' "$response"
